@@ -1,0 +1,1062 @@
+openapi: 3.0.0
+info:
+  title: E-Commerce API
+  version: 1.0.0
+  description: API for managing products, orders, and Stripe payments.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+
+    # ================= UTIL SCHEMAS ====================
+    PaginationMeta:
+      type: object
+      properties:
+        total_items: { type: integer, example: 100 }
+        per_page: { type: integer, example: 10 }
+        current_page: { type: integer, example: 1 }
+        total_pages: { type: integer, example: 10 }
+
+    PaginatedResponse: # Este es tu "molde" genérico
+      type: object
+      properties:
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+        data:
+          type: array
+          items:
+            type: object # Aquí es donde "inyectarás" tus modelos
+
+    # =============== ERROR SCHEMAS ====================
+    ErrorDetail:
+      type: object
+      properties:
+        source:
+          type: string
+          description: "The field or resource that caused the error."
+          example: "amount"
+        type:
+          type: string
+          description: "Technical error code"
+          example: "AMOUNT_OVER_SAFE"
+        message:
+          type: string
+          description: "Error description"
+          example: "Amount exceeds the safe limit."
+
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "Invalid request"
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+    
+    
+    # ================ SCHEMAS USER ===================
+
+    Role:
+      type: string
+      enum: [MANAGER, CLIENT]
+
+    OrderStatus:
+      type: string
+      enum: [PENDING, COMPLETED, CANCELLED]
+
+    User:
+      type: object
+      description: User Schema
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+        isActive:
+          type: boolean
+        emailVerified:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    # ============================ Product ==============================
+
+    Category:
+      type: object
+      description: Categories for products
+      properties:
+        name: { type: string, example: "Technology" }
+        slug: { type: string, example: "technology" }
+
+
+    #ProductBase
+    Product:
+      type: object
+      descrition: Product Schema
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: "Laptop" }
+        description: { type: string, example: "Laptop" }
+        price: { type: number, format: float, example: 15.60 }
+        stock: { type: integer, example: 32}
+        isActive: { type: boolean, example: true}
+        category: {type: '#/components/schemas/Category'}
+        images:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductImage'
+
+    ProductCreateDto:
+      required: [name, price, categoryId]
+      properties:
+        name: { type: string, example: "Laptop" }
+        description: { type: string, example: "Laptop" }
+        price: { type: number, format: float, example: 15.60 }
+        stock: { type: integer, example: 32 , default: 0}
+        isActive: { type: boolean, example: true , default: false}
+        categoryId: { type: integer, example: true}
+        images: { type: array, items: {type: string, format: binary}}
+
+    ProductUpdateDto:
+      required: [name, price, category]
+      properties:
+        name: { type: string, example: "Laptop" }
+        description: { type: string, example: "Laptop" }
+        price: { type: number, format: float, example: 15.60 }
+        stock: { type: integer, example: 32 , default: 0}
+        isActive: { type: boolean, example: true , default: true}
+        categoryId: { type: integer, example: true}
+        images: { type: boolean, example: true , default: true}
+
+    ProductImage:
+      type: object
+      description: Images for Products
+      properties:
+        id:
+          type: string
+          format: uuid
+        imageUrl:
+          type: string
+        isPrimary:
+          type: boolean
+    
+    # ===================== CART SCHEMAS ======================
+
+    Cart:
+      type: object
+      description: Cart used to save products that users want to buy
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+          nullable: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+    
+    CartItem:
+      type: object
+      description: 
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          example: 2
+        product:
+          $ref: '#/components/schemas/Product'
+    
+
+    # ==================== ORDER SCHEMA ===============
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        total:
+          type: number
+          format: float
+        createdAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+
+    OrderItem:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+        priceAtPurchase:
+          type: number
+          format: float
+    
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          format: float
+        currency:
+          type: string
+        status:
+          type: string
+
+    # ====== Schemas for Auth =======
+    EmailAuth:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password, minLength: 8 }
+    
+    GoogleAuth:
+      type: object
+      required: [google_token]
+      properties:
+        google_token: { type: string }
+
+    ErrorEmailUnverified:
+      type: object
+      properties:
+        message: { type: string, example: "Email not verified. A new code has been sent." }
+        retry_after: { type: integer, example: 60 }  
+
+    # =================== STRIPE SCHEMA ================
+
+    StripeWebhook:
+      type: object
+      required: [type, data] # Normalmente 'type' es lo mínimo para identificar el evento
+      properties:
+        id: 
+          type: string
+          example: "evt_1N23456789"
+        object: 
+          type: string
+          example: "event"
+        type: 
+          type: string
+          example: "checkout.session.completed"
+        data:
+          type: object
+          properties:
+            object:
+              type: object
+              properties:
+                id: 
+                  type: string
+                  example: "cs_test_a1b2c3"
+                amount_total: 
+                  type: integer
+                  example: 5000
+                currency: 
+                  type: string
+                  example: "usd"
+                customer_details:
+                  type: object
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                      example: "cliente@email.com"
+                payment_status: 
+                  type: string
+                  example: "paid"
+                metadata:
+                  type: object
+                  properties: 
+                    order_id: 
+                      type: string
+                      example: "ORD-9999"
+
+
+  # ===================== Responses ==============================
+
+  responses:
+    UnauthorizedError:
+      description: Access token is missing or invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: "Authentication required"
+            errors:
+              - source: "header.authorization"
+                type: "UNAUTHORIZED"
+                message: "Token is missing or has expired"
+
+    # Definición global del error 403
+    ForbiddenError:
+      description: The user does not have enough permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: "Access denied"
+            errors:
+              - source: "user.role"
+                type: "FORBIDDEN"
+                message: "You do not have the required permissions."
+
+    ProductNotFound:
+      description: Product not found
+      content:
+        application/json:
+          schema:
+              $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: "Invalid request"
+            errors:
+              - source: "id"
+                type: "RESOURCE_NOT_FOUND"
+                message: "Product not found by id"
+
+
+paths:
+  # Feature 1: Authentication
+  /auth/sign-up:
+    post:
+      summary: Register a new user
+      tags: [Authentication]
+      description: |
+        Supports two methods:
+        1. **Standard**: email and password.
+        2. **Social**: google_token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf: # Reserved word for choice
+                - $ref: '#/components/schemas/EmailAuth'
+                - $ref: '#/components/schemas/GoogleAuth'
+      responses:
+        '201':
+          description: User created. Next step is email verification.
+        '409':
+          description: Conflict.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  # - $ref: '#/components/schemas/ErrorEmailTaken'
+                  - $ref: '#/components/schemas/ErrorEmailUnverified'
+
+  /auth/verify-email:
+    post:
+      summary: Verify user email
+      tags: [Authentication]
+      description: Use the 6-digit code sent to the user's email.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: { type: string }
+                code: { type: string, example: "123456" }
+
+
+  /auth/login:
+    post:
+      summary: Authenticate user
+      tags: [Authentication]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailAuth'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                    example: "eyJhbGciOiJIUzI1NiIsInR..."
+                  token_type:
+                    type: string
+                    example: "Bearer"
+                  expires_in:
+                    type: integer
+                    example: 3600
+  
+  /auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Log out the user
+      description: Adds the current JWT to a blacklist so it can no longer be used.
+      security:
+        - bearerAuth: [] # Requires the user to be logged in to log out
+      responses:
+        '204':
+          description: Successfully logged out. No content returned.
+        '401':
+          description: Unauthorized. No valid token provided.
+
+  /auth/forgot-password:
+    post:
+      tags:
+        - Authentication
+      summary: Request password reset link
+      description: Sends an email to the user with a temporary token or 6-digit code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: "user@example.com"
+      responses:
+        '202':
+          description: Accepted. A reset link has been sent to his user's email.
+          # Note: Many APIs return 202 even if email doesn't exist for security (prevents email harvesting).
+
+  /auth/reset-password:
+    post:
+      tags:
+        - Authentication
+      summary: Reset password using token
+      description: Updates the user's password using the token received via email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token:
+                  type: string
+                  description: "The token received in the email."
+                  example: "abc-123-def-456"
+                new_password:
+                  type: string
+                  format: password
+                  minLength: 8
+                  example: "NewStrongPassword123!"
+      responses:
+        '200':
+          description: Password updated successfully.
+        '400':
+          description: Invalid or expired token.
+
+  # ========================= PRODUCTS =================================
+  /products:
+    get:
+      summary: List products with pagination and category filtering
+      tags: [Products]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: category
+          in: query
+          schema: { type: string }
+      responses:
+        200:
+          description: A list of products.
+          content:
+            application/json:
+              schema: 
+                type: array
+                items:
+                  $ref: "#/components/schemas/Product"
+  
+  /products/{id}:
+    get:
+      summary: Returns a product information
+      tags: [Products]
+      operationId: getProductById
+      parameters:
+        - name: id
+          in: path
+          schema: { type: uuid}
+      responses:
+        200:
+          description: A list of products.
+          content:
+            application/json:
+              schema: 
+                type: array
+                items:
+                  $ref: "#/components/schemas/Product"
+        400:
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "id"
+                    type: "FIELD_INVALID_FORMAT"
+                    message: "Invalid format for for id"
+        
+        404:
+          description: Product not found
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "id"
+                    type: "RESOURCE_NOT_FOUND"
+                    message: "Product not found by id"
+
+        
+
+  # Feature 5: Manager Actions
+  /admin/products:
+    post:
+      summary: Create a new product (Manager Only)
+      security: [{ bearerAuth: [] }]
+      tags: [Manager]
+      requestBody:
+        description: Product information for registration
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductCreateDto'
+      responses:
+        201:
+          description: Product created
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/Product'
+        
+        400:
+          description: Invalid Request for Product Creation
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "name"
+                    type: "FIELD_REQUIRED"
+                    message: "Product requires a name"
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        403:
+          $ref: '#/components/responses/ForbiddenError'
+        
+        422:
+          description: Invalid Request for Product Creation
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NegativeStock:
+                  summary: "Error: Invalid Stock"
+                  value:
+                    message: "Validation failed"
+                    errors:
+                      - source: "stock"
+                        type: "FIELD_OUT_OF_RANGE"
+                        message: "Stock cannot be a negative number"
+                
+                InvalidPrice:
+                  summary: "Error: Price Format"
+                  value:
+                    message: "Validation failed"
+                    errors:
+                      - source: "price"
+                        type: "FIELD_INVALID_FORMAT"
+                        message: "Price must be a decimal with max 2 digits"
+
+                NameTooLong:
+                  summary: "Error: Name Too Large"
+                  value:
+                    message: "Validation failed"
+                    errors:
+                      - source: "name"
+                        type: "FIELD_TOO_LONG"
+                        message: "Product name exceeds 255 characters"
+
+                MissingCategory:
+                  summary: "Error: Categoría not Found"
+                  value:
+                    message: "Validation failed"
+                    errors:
+                      - source: "categoryId"
+                        type: "RESOURCE_NOT_FOUND"
+                        message: "The specified category does not exist"
+
+                
+  
+  /admin/products/{id}:
+    put:
+      summary: Update a product
+      security: [{ bearerAuth: [] }]
+      tags: [Manager]
+      requestBody:
+        description: Product information for registration
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Product'
+      responses:
+        201:
+          description: Product updated
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        403:
+          $ref: '#/components/responses/ForbiddenError'
+    
+    patch:
+      summary: Patch a product
+      security: [{ bearerAuth: [] }]
+      tags: [Manager]
+      requestBody:
+        description: Product information for registration
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Product'
+      responses:
+        201:
+          description: Product updated
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        403:
+          $ref: '#/components/responses/ForbiddenError'
+    
+    delete:
+      summary: Delete a product (Soft Delete)
+      security: [{ bearerAuth: [] }]
+      tags: [Manager]
+      parameters:
+        - name: id
+          in: path
+          schema: { type: uuid}
+      responses:
+        204:
+          description: Product Deleted
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        403:
+          $ref: '#/components/responses/ForbiddenError'
+
+
+  # ====================== CART ==========================
+
+  /store/cart:
+    get:
+      summary: Get products from authenticatd user has in his cart
+      security: [{ bearerAuth: [] }]
+      tags: [Cart]
+      operationId: getCart
+      responses:
+        200:
+          description: A list of products in user's cart.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CartItem"
+                  totalPrice:
+                    type:  number
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+    
+  /store/cart/items:
+    post:
+      summary: Add product to user's cart
+      security: [{ bearerAuth: [] }]
+      tags: [Cart]
+      operationId: postCartItems
+      requestBody:
+        description: Cart Item information. Quantity greater than 0
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, quantity]
+              properties:
+                productId:
+                 type: string
+                 format: uuid
+                quantity:
+                  type: integer
+                  default: 1
+      responses:
+        201:
+          description: Add a product to user's cart
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CartItem"
+                  totalPrice:
+                    type:  number
+        
+        400:
+          description: Bad request, quantity less than 1 or invalid data
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "quantity"
+                    type: "INSUFFICIENT_STOCK"
+                    message: "Quantity cannot be greater than the stock"
+
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+        
+        409:
+          description: Invalid quantity, cannot be greater than the stock. Product disabled, cannot add products that are disabled
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "quantity"
+                    type: "INSUFFICIENT_STOCK"
+                    message: "Quantity cannot be greater than the stock"
+
+  /store/cart/items/{id}:
+    patch:
+      summary: Change quantity
+      security: [{ bearerAuth: [] }]
+      tags: [Cart]
+      operationId: patchCartItem
+      parameters:
+        - name: id
+          in: path
+          schema: { type: string, format: uuid}
+      requestBody:
+        description: Change quantity. Quantity greater than 0
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  default: 2
+      responses:
+        200:
+          description: Change quantity for cart item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CartItem"
+        
+        400:
+          description: Bad request, quantity less than 1 or invalid data
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "quantity"
+                    type: "INSUFFICIENT_STOCK"
+                    message: "Quantity cannot be greater than the stock"
+
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+        
+        409:
+          description: Invalid quantity, cannot be greater than the stock
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "quantity"
+                    type: "INSUFFICIENT_STOCK"
+                    message: "Quantity cannot be greater than the stock"
+
+    delete:
+      summary: Delete item from user's cart
+      security: [{ bearerAuth: [] }]
+      tags: [Cart]
+      operationId: patchCartItem
+      parameters:
+        - name: id
+          in: path
+          schema: { type: string, format: uuid}
+      responses:
+        204:
+          description: Delete item from user's cart
+          # content:
+          #   application/json:
+          #     schema:
+          #       $ref: "#/components/schemas/CartItem"
+
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+  
+  /store/orders:
+    post:
+      summary: Converts cart content to a pending order
+      security: [{ bearerAuth: [] }]
+      tags: [Orders]
+      operationId: postOrder
+      parameters:
+        - name: id
+          in: path
+          schema: { type: string, format: uuid, required}
+      requestBody:
+        description: Change quantity. Quantity greater than 0
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  default: 2
+      responses:
+        201: 
+          description: Order created with PENDING status, and URL for stripe payment
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Order"
+                  - type: object
+                    properties:
+                      checkoutUrl:
+                        type: string
+                        format: url 
+                        example: "https://checkout.stripe.com/pay/cs_test_..."
+        
+        400:
+          description: Bad request, empty cart
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "items"
+                    type: "RESOURCE_NOT_FOUND"
+                    message: "Cart is empty"
+
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        409:
+          description: Invalid quantity, cannot be greater than the stock or out of stock 
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "quantity"
+                    type: "INSUFFICIENT_STOCK"
+                    message: "Out of stock"
+
+    get:
+      summary: List all orders from user
+      security: [{ bearerAuth: [] }]
+      tags: [Orders]
+      operationId: getOrders
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        200:
+          description: A list of orders from user
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        items:
+                          $ref: '#/components/schemas/Order'
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+  
+  /store/orders/{id}:
+    get:
+      summary: Get Order Information
+      security: [{ bearerAuth: [] }]
+      tags: [Orders]
+      operationId: getOrder
+      parameters:
+        - name: id
+          in: path
+          schema: { type: string, format: uuid}
+      responses:
+        200:
+          description: Get Order Information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        403:
+          $ref: '#/components/responses/ForbiddenError'
+        
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+
+    patch:
+      summary: Change order status to CANCELLED
+      security: [{ bearerAuth: [] }]
+      tags: [Orders]
+      operationId: patchOrderStatus
+      parameters:
+        - name: id
+          in: path
+          schema: { type: string, format: uuid}
+      responses:
+        200:
+          description: Order cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        
+        403:
+          $ref: '#/components/responses/ForbiddenError'
+        
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+
+        422:
+          description: Unprocessable Entity, the order is already sent or paid, it cannot be cancelled
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "status"
+                    type: "ORDER_STATUS_PROTECTED"
+                    message: "Order status cannot be cancelled"
+
+        
+  # ================= WEBHOOK FOR STRIPE =======================
+  /webhooks/stripe:
+    post:
+      summary: Handle Stripe payment events
+      tags: [Payments]
+      requestBody:
+        description: Model defined by Stripe
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StripeWebhook'
+      responses:
+        200:
+          description: Webhook processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received:
+                    type: boolean
+                    example: true

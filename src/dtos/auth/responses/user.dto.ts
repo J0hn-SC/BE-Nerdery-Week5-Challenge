@@ -14,6 +14,7 @@ export class UserDto {
   @Expose()
   readonly role!: string
 
-  @Expose()
-  readonly password!: string
+  // it's not correcto to expose the password
+  // @Expose()
+  // readonly password!: string
 }
