@@ -46,9 +46,6 @@ Create a `.env` file in the root of the project.
 Example:
 
 ```env
-# Server
-PORT=3000
-NODE_ENV=development
 
 # Database
 DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5000/auth_db?schema=public"
