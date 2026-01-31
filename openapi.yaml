@@ -348,9 +348,9 @@ paths:
       summary: Register a new user
       tags: [Authentication]
       description: |
-        Supports two methods:
-        1. **Standard**: email and password.
-        2. **Social**: google_token.
+
+        **Standard**: email and password.
+
       requestBody:
         required: true
         content:
@@ -361,7 +361,8 @@ paths:
                 - $ref: '#/components/schemas/GoogleAuth'
       responses:
         '201':
-          description: User created. Next step is email verification.
+          description: User created
+        
         '409':
           description: Conflict.
           content:
@@ -371,19 +372,19 @@ paths:
                   # - $ref: '#/components/schemas/ErrorEmailTaken'
                   - $ref: '#/components/schemas/ErrorEmailUnverified'
 
-  /auth/verify-email:
-    post:
-      summary: Verify user email
-      tags: [Authentication]
-      description: Use the 6-digit code sent to the user's email.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                email: { type: string }
-                code: { type: string, example: "123456" }
+  # /auth/verify-email:
+  #   post:
+  #     summary: Verify user email
+  #     tags: [Authentication]
+  #     description: Use the 6-digit code sent to the user's email.
+  #     requestBody:
+  #       content:
+  #         application/json:
+  #           schema:
+  #             type: object
+  #             properties:
+  #               email: { type: string }
+  #               code: { type: string, example: "123456" }
 
 
   /auth/login:
@@ -406,12 +407,63 @@ paths:
                   access_token:
                     type: string
                     example: "eyJhbGciOiJIUzI1NiIsInR..."
+                  refresh_token:
+                    type: string
+                    example: "eyJhbGciOiJIUzI1NiIsInR..."
                   token_type:
                     type: string
                     example: "Bearer"
                   expires_in:
                     type: integer
                     example: 3600
+                  user:
+                    $ref: "#/components/schemas/User"
+
+        '400':
+          description: Bad Request
+        '401':
+          description: Unauthorized
+  
+
+  /auth/refresh:
+    post:
+      summary: Refresh token for user authentication
+      tags: [Authentication]
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+                  example: "eyJhbGciOiJIUzI1NiIsInR..."
+
+      responses:
+        '200':
+          description: Refresh token successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                    example: "eyJhbGciOiJIUzI1NiIsInR..."
+                  refresh_token:
+                    type: string
+                    example: "eyJhbGciOiJIUzI1NiIsInR..."
+                  token_type:
+                    type: string
+                    example: "Bearer"
+                  expires_in:
+                    type: integer
+                    example: 3600
+                  user:
+                    $ref: "#/components/schemas/User"
   
   /auth/logout:
     post:
@@ -420,7 +472,7 @@ paths:
       summary: Log out the user
       description: Adds the current JWT to a blacklist so it can no longer be used.
       security:
-        - bearerAuth: [] # Requires the user to be logged in to log out
+        - bearerAuth: []
       responses:
         '204':
           description: Successfully logged out. No content returned.
@@ -501,54 +553,6 @@ paths:
                 items:
                   $ref: "#/components/schemas/Product"
   
-  /products/{id}:
-    get:
-      summary: Returns a product information
-      tags: [Products]
-      operationId: getProductById
-      parameters:
-        - name: id
-          in: path
-          schema: { type: uuid}
-      responses:
-        200:
-          description: A list of products.
-          content:
-            application/json:
-              schema: 
-                type: array
-                items:
-                  $ref: "#/components/schemas/Product"
-        400:
-          description: Bad request
-          content:
-            application/json:
-              schema:
-                  $ref: '#/components/schemas/ErrorResponse'
-              example:
-                message: "Invalid request"
-                errors:
-                  - source: "id"
-                    type: "FIELD_INVALID_FORMAT"
-                    message: "Invalid format for for id"
-        
-        404:
-          description: Product not found
-          content:
-            application/json:
-              schema:
-                  $ref: '#/components/schemas/ErrorResponse'
-              example:
-                message: "Invalid request"
-                errors:
-                  - source: "id"
-                    type: "RESOURCE_NOT_FOUND"
-                    message: "Product not found by id"
-
-        
-
-  # Feature 5: Manager Actions
-  /admin/products:
     post:
       summary: Create a new product (Manager Only)
       security: [{ bearerAuth: [] }]
@@ -629,10 +633,51 @@ paths:
                       - source: "categoryId"
                         type: "RESOURCE_NOT_FOUND"
                         message: "The specified category does not exist"
-
-                
   
-  /admin/products/{id}:
+  /products/{id}:
+    get:
+      summary: Returns a product information
+      tags: [Products]
+      operationId: getProductById
+      parameters:
+        - name: id
+          in: path
+          schema: { type: uuid}
+      responses:
+        200:
+          description: A list of products.
+          content:
+            application/json:
+              schema: 
+                type: array
+                items:
+                  $ref: "#/components/schemas/Product"
+        400:
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "id"
+                    type: "FIELD_INVALID_FORMAT"
+                    message: "Invalid format for for id"
+        
+        404:
+          description: Product not found
+          content:
+            application/json:
+              schema:
+                  $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: "Invalid request"
+                errors:
+                  - source: "id"
+                    type: "RESOURCE_NOT_FOUND"
+                    message: "Product not found by id"
+
     put:
       summary: Update a product
       security: [{ bearerAuth: [] }]
@@ -696,7 +741,7 @@ paths:
 
   # ====================== CART ==========================
 
-  /store/cart:
+  /cart:
     get:
       summary: Get products from authenticatd user has in his cart
       security: [{ bearerAuth: [] }]
@@ -723,7 +768,7 @@ paths:
         401:
           $ref: '#/components/responses/UnauthorizedError'
     
-  /store/cart/items:
+  /cart/items:
     post:
       summary: Add product to user's cart
       security: [{ bearerAuth: [] }]
@@ -794,7 +839,7 @@ paths:
                     type: "INSUFFICIENT_STOCK"
                     message: "Quantity cannot be greater than the stock"
 
-  /store/cart/items/{id}:
+  /cart/items/{id}:
     patch:
       summary: Change quantity
       security: [{ bearerAuth: [] }]
@@ -879,7 +924,83 @@ paths:
         404:
           $ref: '#/components/responses/ProductNotFound'
   
-  /store/orders:
+  /products/{id}/likes:
+    
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID único del producto.
+        schema:
+          type: string
+
+    # 1. OBTENER CONTEO O LISTADO
+    get:
+      summary: Ver interacciones del producto
+      description: Retorna el número total de likes y, opcionalmente, los nombres de quienes dieron like.
+      tags: [Likes]
+      responses:
+        200:
+          description: Información de likes obtenida.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product_id:
+                    type: string
+                  total_likes:
+                    type: integer
+                    example: 150
+                  users:
+                    type: array
+                    items:
+                      type: string
+                    example: ["juan87", "maria_sales"]
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+
+    # 2. DAR LIKE (POST)
+    post:
+      summary: Dar like a un producto
+      description: Registra un like del usuario autenticado para este producto.
+      tags: [Likes]
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Like registrado exitosamente.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Product liked successfully"
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+        409:
+          description: Conflict - The user already liked it previously
+
+    # 3. QUITAR LIKE (DELETE)
+    delete:
+      tags: [Likes]
+      summary: Remove a like from a product
+      description: Removes the "like" interaction from the authenticated user
+      security:
+        - BearerAuth: []
+      responses:
+        204:
+          description: Like successfully removed
+        401:
+          $ref: '#/components/responses/UnauthorizedError'
+        404:
+          $ref: '#/components/responses/ProductNotFound'
+  
+  /orders:
     post:
       summary: Converts cart content to a pending order
       security: [{ bearerAuth: [] }]
@@ -971,7 +1092,7 @@ paths:
         401:
           $ref: '#/components/responses/UnauthorizedError'
   
-  /store/orders/{id}:
+  /orders/{id}:
     get:
       summary: Get Order Information
       security: [{ bearerAuth: [] }]

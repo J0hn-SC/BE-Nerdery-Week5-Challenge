@@ -7,10 +7,13 @@ export class AuthResponseDto {
   accessToken!: string;
 
   @Expose()
+  refreshToken!: string;
+
+  @Expose()
   tokenType: string = 'Bearer';
 
   @Expose()
-  expiresIn!: string;
+  expiresIn!: number;
 
   @Expose()
   @Type(() => UserDto)

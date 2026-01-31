@@ -8,6 +8,7 @@ import jwt from 'jsonwebtoken'
 import crypto from 'crypto';
 import { SignInDto } from '../dtos/auth/requests/signin.dto';
 import { AuthResponseDto } from '../dtos/auth/responses/auth-response.dto';
+import { generateAccessToken, generateRefreshToken } from '../utils/token';
 
 export class AuthService {
 
@@ -53,23 +54,104 @@ export class AuthService {
       throw new Unauthorized('Invalid credentials');
     }
 
-    const payload = {
+    const accessToken = generateAccessToken({
       sub: user.id,
       role: user.role,
-    };
+    });
 
-    const accessToken = jwt.sign(
-      payload,
-      process.env.JWT_SECRET as string,
-      { expiresIn: (process.env.JWT_EXPIRES_IN || '1h') as jwt.SignOptions['expiresIn'] }
-    );
+    const { rawToken, hashedToken } = generateRefreshToken();
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    await prisma.refreshToken.create({
+      data: {
+        token: hashedToken,
+        userId: user.id,
+        expiresAt,
+      },
+    });
 
     return plainToInstance(AuthResponseDto, {
       accessToken,
-      expiresIn: process.env.JWT_EXPIRES_IN || '1h',
+      refreshToken: rawToken,
+      expiresIn: 900,
       user: plainToInstance(UserDto, user, {
         excludeExtraneousValues: true
       })
+    });
+  }
+
+  static async refresh(refreshToken: string): Promise<AuthResponseDto> {
+    const hashedToken = crypto
+      .createHash('sha256')
+      .update(refreshToken)
+      .digest('hex');
+
+    const storedToken = await prisma.refreshToken.findFirst({
+      where: {
+        token: hashedToken,
+        revoked: false,
+        expiresAt: {
+          gt: new Date(),
+        },
+      },
+      include: {
+        user: true,
+      },
+    });
+
+    if (!storedToken) {
+      throw new Unauthorized('Invalid or expired refresh token');
+    }
+
+    await prisma.refreshToken.update({
+      where: { id: storedToken.id },
+      data: { revoked: true },
+    });
+
+    const accessToken = generateAccessToken({
+      sub: storedToken.user.id,
+      role: storedToken.user.role,
+    });
+
+    const { rawToken, hashedToken: newHashedToken } =
+      generateRefreshToken();
+
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    await prisma.refreshToken.create({
+      data: {
+        token: newHashedToken,
+        userId: storedToken.user.id,
+        expiresAt,
+      },
+    });
+
+    return plainToInstance(AuthResponseDto, {
+      accessToken,
+      refreshToken: rawToken,
+      expiresIn: 900,
+      user: plainToInstance(UserDto, storedToken.user, {
+        excludeExtraneousValues: true,
+      }),
+    });
+  }
+
+  static async signout(refreshToken: string): Promise<void> {
+    const hashedToken = crypto
+      .createHash('sha256')
+      .update(refreshToken)
+      .digest('hex');
+
+    await prisma.refreshToken.updateMany({
+      where: {
+        token: hashedToken,
+        revoked: false,
+      },
+      data: {
+        revoked: true,
+      },
     });
   }
 
@@ -126,14 +208,26 @@ export class AuthService {
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        password: hashedPassword,
-        resetPasswordToken: null,
-        resetPasswordExpiresAt: null,
-      },
-    });
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: user.id },
+        data: {
+          password: hashedPassword,
+          resetPasswordToken: null,
+          resetPasswordExpiresAt: null,
+        },
+      }),
+
+      prisma.refreshToken.updateMany({
+        where: {
+          userId: user.id,
+          revoked: false,
+        },
+        data: {
+          revoked: true,
+        },
+      }),
+    ]);
 
     return { message: 'Password reset successfully' };
   }

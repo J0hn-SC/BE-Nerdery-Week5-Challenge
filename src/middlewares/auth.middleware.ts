@@ -9,6 +9,12 @@ export interface AuthPayload {
   exp: number;
 }
 
+declare module 'express-serve-static-core' {
+  interface Request {
+    user?: AuthPayload;
+  }
+}
+
 export function authMiddleware(
   req: Request,
   _res: Response,
@@ -31,6 +37,10 @@ export function authMiddleware(
       token,
       process.env.JWT_SECRET as string
     ) as unknown as AuthPayload;
+
+    if (!payload.sub || !payload.role) {
+      throw new Unauthorized('Invalid token payload');
+    }
 
     (req as any).user = payload;
     next();
