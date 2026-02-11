@@ -1,48 +1,61 @@
-import { SignUpDto } from '../dtos/auth/requests/signup.dto';
 import { plainToInstance } from 'class-transformer';
-import { UserDto } from '../dtos/auth/responses/user.dto';
-import { Conflict, Unauthorized } from 'http-errors'
-import bcrypt from 'bcrypt'
-import prisma  from '../prisma';
-import jwt from 'jsonwebtoken'
+import bcrypt from 'bcrypt';
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
+
+import prisma from '../prisma';
+
+import { SignUpDto } from '../dtos/auth/requests/signup.dto';
 import { SignInDto } from '../dtos/auth/requests/signin.dto';
+
+import { UserDto } from '../dtos/auth/responses/user.dto';
 import { AuthResponseDto } from '../dtos/auth/responses/auth-response.dto';
+
 import { generateAccessToken, generateRefreshToken } from '../utils/token';
+
+import { ConflictError } from '../errors/errors.error';
+import { UnauthorizedError } from '../errors/errors.error';
+import { BadRequestError } from '../errors/errors.error';
+import { NotFoundError } from '../errors/errors.error';
 
 export class AuthService {
 
-  //it's not correct to return UserDto becausse it has a column password
   static async signup(body: SignUpDto): Promise<UserDto> {
-    const exists = await prisma.user.findUnique({ where: { email: body.email } });
+    try {
+      const hashedPassword = await bcrypt.hash(body.password, 10);
 
-    if (exists) {
-      throw new Conflict('User with this email already exists');
+      const user = await prisma.user.create({
+        data: {
+          email: body.email,
+          name: body.name,
+          password: hashedPassword,
+          role: body.role,
+        },
+      });
+
+      return plainToInstance(UserDto, user, {
+        excludeExtraneousValues: true,
+      });
+
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictError('User with this email already exists');
+      }
+
+      throw error;
     }
-
-    const hashedPassword = await bcrypt.hash(body.password, 10)
-
-    const user = await prisma.user.create({ data: {
-        email: body.email,
-        name: body.name,
-        password: hashedPassword,
-        role: body.role
-      } 
-    });
-
-    return plainToInstance(UserDto, user, {
-      excludeExtraneousValues: true,
-    });
   }
-
 
   static async signin(body: SignInDto): Promise<AuthResponseDto> {
     const user = await prisma.user.findUnique({
-      where: { email: body.email }
+      where: { email: body.email },
     });
-    
+
     if (!user) {
-      throw new Unauthorized('Invalid credentials');
+      throw new UnauthorizedError('Invalid credentials');
     }
 
     const isPasswordValid = await bcrypt.compare(
@@ -51,7 +64,7 @@ export class AuthService {
     );
 
     if (!isPasswordValid) {
-      throw new Unauthorized('Invalid credentials');
+      throw new UnauthorizedError('Invalid credentials');
     }
 
     const accessToken = generateAccessToken({
@@ -60,6 +73,7 @@ export class AuthService {
     });
 
     const { rawToken, hashedToken } = generateRefreshToken();
+
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
@@ -76,8 +90,8 @@ export class AuthService {
       refreshToken: rawToken,
       expiresIn: 900,
       user: plainToInstance(UserDto, user, {
-        excludeExtraneousValues: true
-      })
+        excludeExtraneousValues: true,
+      }),
     });
   }
 
@@ -91,17 +105,13 @@ export class AuthService {
       where: {
         token: hashedToken,
         revoked: false,
-        expiresAt: {
-          gt: new Date(),
-        },
+        expiresAt: { gt: new Date() },
       },
-      include: {
-        user: true,
-      },
+      include: { user: true },
     });
 
     if (!storedToken) {
-      throw new Unauthorized('Invalid or expired refresh token');
+      throw new UnauthorizedError('Invalid or expired refresh token');
     }
 
     await prisma.refreshToken.update({
@@ -149,12 +159,9 @@ export class AuthService {
         token: hashedToken,
         revoked: false,
       },
-      data: {
-        revoked: true,
-      },
+      data: { revoked: true },
     });
   }
-
 
   static async forgotPassword(email: string) {
     const user = await prisma.user.findUnique({
@@ -162,12 +169,16 @@ export class AuthService {
     });
 
     if (!user) {
-      return { message: 'If the email exists, a recovery token was generated' };
+      return {
+        message: 'If the email exists, a recovery token was generated',
+      };
     }
 
     const rawToken = crypto.randomBytes(32).toString('hex');
-    // const hashedToken = await bcrypt.hash(rawToken, 10);
-    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const hashedToken = crypto
+      .createHash('sha256')
+      .update(rawToken)
+      .digest('hex');
 
     const expiresAt = new Date();
     expiresAt.setMinutes(expiresAt.getMinutes() + 15);
@@ -190,46 +201,48 @@ export class AuthService {
     token: string,
     newPassword: string
   ) {
-
-    const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
+    const hashedToken = crypto
+      .createHash('sha256')
+      .update(token)
+      .digest('hex');
 
     const user = await prisma.user.findFirst({
       where: {
         resetPasswordToken: hashedToken,
-        resetPasswordExpiresAt: {
-          gt: new Date(),
-        },
+        resetPasswordExpiresAt: { gt: new Date() },
       },
     });
 
     if (!user) {
-      throw new Error('Invalid or expired token');
+      throw new BadRequestError('Invalid or expired reset token');
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: user.id },
-        data: {
-          password: hashedPassword,
-          resetPasswordToken: null,
-          resetPasswordExpiresAt: null,
-        },
-      }),
+    try {
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: user.id },
+          data: {
+            password: hashedPassword,
+            resetPasswordToken: null,
+            resetPasswordExpiresAt: null,
+          },
+        }),
 
-      prisma.refreshToken.updateMany({
-        where: {
-          userId: user.id,
-          revoked: false,
-        },
-        data: {
-          revoked: true,
-        },
-      }),
-    ]);
+        prisma.refreshToken.updateMany({
+          where: {
+            userId: user.id,
+            revoked: false,
+          },
+          data: { revoked: true },
+        }),
+      ]);
+
+    } catch (error) {
+      throw new BadRequestError('Failed to reset password');
+    }
 
     return { message: 'Password reset successfully' };
   }
-
 }
