@@ -13,12 +13,35 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserRole {
+  USER
+  ADMIN
+}
+
 model User {
   id                 Int     @id @default(autoincrement())
   email              String  @unique
   name               String
   password           String
-  role               String
-  authToken          String? @map("auth_token")
+  role               UserRole @default(USER)
+  
+  /// it's a better practice to save the refresh token in another table
+  /// authToken          String? @map("auth_token")
   resetPasswordToken String? @map("reset_password_token")
+  resetPasswordExpiresAt DateTime? @map("reset_password_expires_at")
+
+  refreshTokens  RefreshToken[]
+}
+
+model RefreshToken {
+  id         Int      @id @default(autoincrement())
+  token      String   @unique
+  userId     Int
+  expiresAt DateTime
+  revoked    Boolean  @default(false)
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
